@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lerp Morph Animator</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #f5f5f2;
+      color: #1a1a18;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 2rem 1rem;
+    }
+
+    h1 { font-size: 20px; font-weight: 500; margin-bottom: 1.5rem; letter-spacing: -0.3px; }
+
+    .container {
+      background: #ffffff;
+      border: 0.5px solid rgba(0,0,0,0.12);
+      border-radius: 12px;
+      padding: 1.25rem;
+      width: 100%;
+      max-width: 860px;
+    }
+
+    .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+
+    button {
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 400;
+      padding: 6px 14px;
+      border: 0.5px solid rgba(0,0,0,0.22);
+      border-radius: 8px;
+      background: transparent;
+      cursor: pointer;
+      transition: background 0.12s;
+    }
+    button:hover { background: rgba(0,0,0,0.05); }
+    button:active { transform: scale(0.98); }
+    button.active { font-weight: 500; border-color: rgba(0,0,0,0.4); }
+
+    select, input[type=range] {
+      font-family: inherit;
+      font-size: 13px;
+      border: 0.5px solid rgba(0,0,0,0.22);
+      border-radius: 6px;
+      padding: 4px 8px;
+      background: transparent;
+    }
+
+    label { font-size: 13px; color: #666; }
+
+    canvas {
+      display: block;
+      width: 100%;
+      border: 0.5px solid rgba(0,0,0,0.12);
+      border-radius: 8px;
+      cursor: crosshair;
+      background: #ffffff;
+    }
+
+    .hint {
+      font-size: 12px;
+      color: #999;
+      text-align: center;
+      margin-top: 8px;
+    }
+
+    .status {
+      font-size: 13px;
+      font-weight: 500;
+      color: #555;
+    }
+
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  </style>
+</head>
+<body>
+  <h1>Lerp Morph Animator</h1>
+  <div class="container">
+    <div class="row">
+      <button id="btn-source" class="active" onclick="setMode('source')">Plot shape A</button>
+      <button id="btn-target" onclick="setMode('target')">Plot shape B</button>
+      <button onclick="clearCurrent()">Clear current</button>
+      <button onclick="clearAll()">Clear all</button>
+    </div>
+    <div class="row">
+      <button id="btn-anim" onclick="toggleAnim()">Animate morph</button>
+      <button onclick="reverseDir()">&#8644; Reverse</button>
+      <label>Speed</label>
+      <input type="range" id="speed" min="0.005" max="0.06" step="0.005" value="0.02" style="width:90px;">
+      <label>Mode</label>
+      <select id="mode-sel" onchange="bounceMode=this.value">
+        <option value="bounce">Bounce</option>
+        <option value="loop">Loop</option>
+        <option value="once">Once</option>
+      </select>
+      <span class="status" id="status">Mode: Shape A</span>
+    </div>
+    <canvas id="c"></canvas>
+    <p class="hint">Plot points for Shape A (left side), then Shape B (right side). Hit Animate to morph!</p>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    const W = 800, H = 340;
+    canvas.width = W;
+    canvas.height = H;
+
+    let mode = 'source';
+    let sourcePoints = [], targetPoints = [];
+    let animating = false;
+    let t = 0, dir = 1;
+    let animId = null;
+    let bounceMode = 'bounce';
+
+    const C = { source: '#378ADD', target: '#1D9E75', morph: '#D85A30' };
+
+    function setMode(m) {
+      mode = m;
+      document.getElementById('btn-source').classList.toggle('active', m === 'source');
+      document.getElementById('btn-target').classList.toggle('active', m === 'target');
+      document.getElementById('status').textContent = 'Mode: Shape ' + (m === 'source' ? 'A' : 'B');
+      draw();
+    }
+
+    function clearCurrent() {
+      if (mode === 'source') sourcePoints = [];
+      else targetPoints = [];
+      draw();
+    }
+
+    function clearAll() {
+      sourcePoints = []; targetPoints = [];
+      stopAnim(); t = 0; draw();
+    }
+
+    function toggleAnim() {
+      if (animating) stopAnim();
+      else startAnim();
+    }
+
+    function reverseDir() {
+      dir *= -1;
+      if (!animating && sourcePoints.length >= 2 && targetPoints.length >= 2) startAnim();
+    }
+
+    function startAnim() {
+      if (sourcePoints.length < 2 || targetPoints.length < 2) {
+        document.getElementById('status').textContent = 'Need 2+ pts each!';
+        return;
+      }
+      animating = true;
+      document.getElementById('btn-anim').textContent = 'Stop';
+      loop();
+    }
+
+    function stopAnim() {
+      animating = false;
+      if (animId) cancelAnimationFrame(animId);
+      animId = null;
+      document.getElementById('btn-anim').textContent = 'Animate morph';
+      document.getElementById('status').textContent = 'Mode: Shape ' + (mode === 'source' ? 'A' : 'B');
+    }
+
+    function loop() {
+      const spd = parseFloat(document.getElementById('speed').value);
+      t += dir * spd;
+
+      if (bounceMode === 'bounce') {
+        if (t >= 1) { t = 1; dir = -1; }
+        else if (t <= 0) { t = 0; dir = 1; }
+      } else if (bounceMode === 'loop') {
+        if (t > 1) t = 0;
+        else if (t < 0) t = 1;
+      } else if (bounceMode === 'once') {
+        if (t >= 1 || t <= 0) {
+          t = Math.max(0, Math.min(1, t));
+          stopAnim(); draw(); return;
+        }
+      }
+
+      draw();
+      if (animating) animId = requestAnimationFrame(loop);
+    }
+
+    function lerp(a, b, t) { return a + (b - a) * t; }
+
+    function resample(pts, n) {
+      if (pts.length === 0) return [];
+      if (pts.length === 1) return Array(n).fill(pts[0]);
+      const out = [], total = pts.length - 1;
+      for (let i = 0; i < n; i++) {
+        const f = i / (n - 1) * total;
+        const lo = Math.floor(f), hi = Math.min(lo + 1, pts.length - 1);
+        out.push({ x: lerp(pts[lo].x, pts[hi].x, f - lo), y: lerp(pts[lo].y, pts[hi].y, f - lo) });
+      }
+      return out;
+    }
+
+    function drawShape(pts, color, label, dashed) {
+      if (!pts.length) return;
+      ctx.save();
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.globalAlpha = 0.7;
+      if (dashed) ctx.setLineDash([5, 5]);
+      ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+      pts.forEach(p => {
+        ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+        ctx.fillStyle = color; ctx.fill();
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
+      });
+      if (label) {
+        ctx.font = '500 13px system-ui'; ctx.fillStyle = color;
+        ctx.fillText(label, pts[0].x + 8, pts[0].y - 8);
+      }
+      ctx.restore();
+    }
+
+    function drawMorphed(src, tgt) {
+      const n = Math.max(src.length, tgt.length, 2);
+      const rs = resample(src, n), rt = resample(tgt, n);
+      const m = rs.map((p, i) => ({ x: lerp(p.x, rt[i].x, t), y: lerp(p.y, rt[i].y, t) }));
+
+      rs.forEach((p, i) => {
+        ctx.save();
+        ctx.beginPath(); ctx.setLineDash([3, 4]);
+        ctx.strokeStyle = 'rgba(136,135,128,0.3)'; ctx.lineWidth = 1;
+        ctx.moveTo(p.x, p.y); ctx.lineTo(rt[i].x, rt[i].y); ctx.stroke();
+        ctx.setLineDash([]); ctx.restore();
+      });
+
+      ctx.save();
+      ctx.strokeStyle = C.morph; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(m[0].x, m[0].y);
+      for (let i = 1; i < m.length; i++) ctx.lineTo(m[i].x, m[i].y);
+      ctx.stroke();
+      m.forEach(p => {
+        ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+        ctx.fillStyle = C.morph; ctx.fill();
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
+      });
+      ctx.font = '500 13px system-ui'; ctx.fillStyle = C.morph;
+      ctx.fillText('t = ' + t.toFixed(2) + '  (' + Math.round(t * 100) + '%)  ' + (dir > 0 ? 'A → B' : 'B → A'), 12, H - 12);
+      ctx.restore();
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, W, H);
+      if (!animating) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(0,0,0,0.1)'; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
+        ctx.beginPath(); ctx.moveTo(W / 2, 0); ctx.lineTo(W / 2, H); ctx.stroke();
+        ctx.setLineDash([]); ctx.restore();
+        ctx.font = '11px system-ui'; ctx.fillStyle = '#aaa';
+        ctx.fillText('Shape A', 10, 18); ctx.fillText('Shape B', W / 2 + 10, 18);
+      }
+
+      if (animating && sourcePoints.length >= 2 && targetPoints.length >= 2) {
+        drawShape(sourcePoints, C.source, null, true);
+        drawShape(targetPoints, C.target, null, true);
+        drawMorphed(sourcePoints, targetPoints);
+      } else {
+        drawShape(sourcePoints, C.source, 'A', false);
+        drawShape(targetPoints, C.target, 'B', false);
+      }
+
+      if (!animating && !sourcePoints.length && mode === 'source') {
+        ctx.font = '14px system-ui'; ctx.fillStyle = '#bbb';
+        ctx.textAlign = 'center'; ctx.fillText('Click left side to plot Shape A', W / 4, H / 2); ctx.textAlign = 'left';
+      }
+      if (!animating && !targetPoints.length && mode === 'target') {
+        ctx.font = '14px system-ui'; ctx.fillStyle = '#bbb';
+        ctx.textAlign = 'center'; ctx.fillText('Click right side to plot Shape B', W * 3 / 4, H / 2); ctx.textAlign = 'left';
+      }
+    }
+
+    canvas.addEventListener('click', e => {
+      if (animating) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = (e.clientX - rect.left) * (W / rect.width);
+      const y = (e.clientY - rect.top) * (H / rect.height);
+      if (mode === 'source') sourcePoints.push({ x, y });
+      else targetPoints.push({ x, y });
+      draw();
+    });
+
+    setMode('source');
+    draw();
+  </script>
+</body>
+</html>
